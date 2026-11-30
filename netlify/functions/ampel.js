@@ -84,11 +84,11 @@ function pruefeAmpel({ payment, vorlage, preise, kontakt, steuerfreiErlaubt }) {
     if (roh.archived) gelb.push("Der Lexoffice-Kontakt ist archiviert");
     const zips = [...(((roh.addresses || {}).billing) || []), ...(((roh.addresses || {}).shipping) || [])].map(a => zipNorm(a.zip));
     if (m.zip && !zips.includes(zipNorm(m.zip))) gelb.push(`Adresse weicht vom Lexoffice-Kontakt ab (PLZ ${m.zip} steht dort nicht)`);
-    const vatKontakt = vatNorm(roh.company && roh.company.vatRegistrationId);
+    const vatKontakt = vatNorm(roh.company && (roh.company.vatRegistrationId || roh.company.taxNumber));
     if (vatNorm(m.vatId) && vatKontakt && vatKontakt !== vatNorm(m.vatId)) gelb.push("USt-IdNr. weicht vom Lexoffice-Kontakt ab");
   }
   if (roh && lex && lex.satz === 0 && !(roh.company && roh.company.allowTaxFreeInvoices)) {
-    gelb.push("Der Lexoffice-Kontakt erlaubt keine steuerfreien Rechnungen (nur Firmenkontakte mit Häkchen „steuerfreie Rechnungen erlaubt“)");
+    gelb.push("Der Lexoffice-Kontakt erlaubt keine steuerfreien Rechnungen (nur Firmenkontakte mit Häkchen „steuerfreie Rechnungen erlaubt“)" + (roh.person && !roh.company ? ". Es ist ein Personenkontakt: in Lexoffice als Firmenkontakt mit USt-IdNr. " + (m.vatId || "") + " und Häkchen neu anlegen bzw. umstellen" : ""));
   }
 
   const farbe = rot.length ? "rot" : (gelb.length ? "gelb" : "gruen");

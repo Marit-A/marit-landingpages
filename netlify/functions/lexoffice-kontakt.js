@@ -34,6 +34,19 @@ const SCHWELLE_NAME = 0.85;
 const TITEL = new Set(["dr", "prof", "mag", "dipl", "ing", "med", "rer", "nat", "phil", "mba", "msc", "bsc", "dr.", "herr", "frau"]);
 const RECHTSFORMEN = new Set(["gmbh", "ug", "gbr", "ek", "kg", "ag", "mbh", "co", "ltd", "inc", "llc", "sarl", "sl", "bv", "ohg", "haftungsbeschrankt", "eu", "ev", "e", "k", "v"]);
 
+// Allgemeine Berufs- und Branchenwörter. Sie sagen nichts darüber, WER jemand ist ("Coaching und Training"
+// steht bei sehr vielen Selbstständigen). Beim Namensabgleich zählen sie nicht mit: Ein Treffer braucht
+// mindestens ein Wort, das nicht in dieser Liste steht (Corinna-Fall vom 30.11.2026).
+const GENERISCH = new Set([
+  "und", "and", "mit", "fur", "fuer", "der", "die", "das", "von", "the", "of", "im", "in", "am", "an", "zu", "zum", "zur",
+  "coaching", "coach", "training", "trainer", "trainerin", "beratung", "berater", "beraterin", "consulting", "consultant",
+  "mentoring", "mentor", "supervision", "mediation", "therapie", "praxis", "institut", "akademie", "academy", "agentur",
+  "buero", "service", "services", "solutions", "losungen", "loesungen", "design", "marketing", "studio", "atelier", "kanzlei",
+  "team", "gruppe", "group", "verlag", "werkstatt", "management", "kommunikation", "entwicklung", "begleitung", "seminare",
+  "workshops", "workshop", "weiterbildung", "bildung", "personal", "organisation", "business", "online", "digital",
+  "freiberuflich", "selbststandig", "selbststaendig", "unternehmensberatung", "karriere", "karrierecoaching", "lerncoach"
+]);
+
 function tokens(s, { ohneRechtsform = true } = {}) {
   const t = String(s || "")
     .replace(/ß/g, "ss").replace(/ä/gi, "ae").replace(/ö/gi, "oe").replace(/ü/gi, "ue")
@@ -82,11 +95,14 @@ function nameAehnlichkeit(a, b) {
   if (klein.length === 1 && gross.length > 1) return 0;
   const frei = gross.slice();
   let summe = 0, gefunden = 0;
+  const treffer = [];
   for (const w of klein) {
     let beste = 0, besteI = -1;
     frei.forEach((g, i) => { const x = wortAehnlichkeit(w, g); if (x > beste) { beste = x; besteI = i; } });
-    if (beste >= WORT_SCHWELLE) { summe += beste; gefunden++; frei.splice(besteI, 1); }
+    if (beste >= WORT_SCHWELLE) { summe += beste; gefunden++; treffer.push(w); frei.splice(besteI, 1); }
   }
+  // Nur allgemeine Wörter gemeinsam ("Training und Coaching"): kein Namenstreffer
+  if (!treffer.some(w => !GENERISCH.has(w))) return 0;
   if (gefunden < klein.length) return (gefunden / klein.length) * 0.8 * (gefunden ? summe / gefunden : 0);
   const schnitt = summe / klein.length;
   return gross.length === klein.length ? schnitt : Math.max(0.9, schnitt - 0.02);
@@ -202,6 +218,11 @@ function findeKontakt(kontakte, m) {
 
 // ── Neuen Kontakt bauen ───────────────────────────────────────────────────────
 
+// Länder, deren USt-IdNr. Lexoffice über VIES prüft. Alles andere (Schweiz: UID "CHE-...",
+// UK, Norwegen usw.) gehört in Lexoffice ins Feld "Steuernummer" (taxNumber), sonst kommt
+// "USt-IdNr. nicht bekannt" und der Kontakt wird nicht angelegt (Fehler vom 29.11.2026).
+const EU_LAENDER = ["AT","BE","BG","CY","CZ","DK","EE","ES","FI","FR","GR","HR","HU","IE","IT","LT","LU","LV","MT","NL","PL","PT","RO","SE","SI","SK","XI"];
+
 function sauber(s) {
   return String(s == null ? "" : s).replace(/\s+/g, " ").trim();
 }
@@ -217,7 +238,11 @@ function baueKontakt(m, produktName, zahlungsId, heute) {
   const vatId = sauber(m.vatId);
   const klar = [vorname, nachname].filter(Boolean).join(" ");
   const firmaGleichName = firma && tokens(firma, { ohneRechtsform: false }).sort().join(" ") === tokens(klar, { ohneRechtsform: false }).sort().join(" ");
-  const firmaZuerst = !!(firma && !firmaGleichName && vatId && land !== "DE");
+  // Firma zuerst (Firmenkontakt), wenn es eine Firma im Ausland mit USt-IdNr. ist. Auch Einzelunternehmer, deren
+  // "Firma" nur ihr eigener Name ist (oder ganz fehlt), brauchen im EU-Ausland mit bestätigter USt-IdNr. einen
+  // Firmenkontakt, sonst lässt Lexoffice keine steuerfreie Rechnung zu (Fall Armin Fluch, 30.11.2026).
+  const euReverseCharge = EU_LAENDER.includes(land) && m.reverseCharge === "true";
+  const firmaZuerst = !!(vatId && land !== "DE" && ((firma && !firmaGleichName) || euReverseCharge));
 
   const adresse = { street: sauber(m.street), zip: sauber(m.zip), city: sauber(m.city), countryCode: land };
   const notiz = [
@@ -235,8 +260,8 @@ function baueKontakt(m, produktName, zahlungsId, heute) {
 
   if (firmaZuerst) {
     kontakt.company = {
-      name: firma,
-      vatRegistrationId: vatId,
+      name: firma || klar,
+      ...(EU_LAENDER.includes(land) ? { vatRegistrationId: vatId } : { taxNumber: vatId }),
       allowTaxFreeInvoices: m.reverseCharge === "true",
       contactPersons: [{ firstName: vorname || undefined, lastName: nachname, primary: true }]
     };
